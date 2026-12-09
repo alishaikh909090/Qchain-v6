@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>qchain explorer</title>
+<style>
+:root{
+  --bg:#0b0d10;--panel:#12161b;--line:#222a33;--text:#e6e9ee;--muted:#8b95a3;
+  --accent:#4fd1a5;--accent-2:#7aa7ff;--warn:#f0b95a;--bad:#ff6b6b;
+  --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  --sans:Inter,system-ui,-apple-system,Segoe UI,Roboto,sans-serif;
+}
+@media (prefers-color-scheme: light){
+  :root{--bg:#f6f7f9;--panel:#fff;--line:#e3e6eb;--text:#14181d;--muted:#5d6774;--accent:#0f9d74;--accent-2:#2f63d6;--warn:#b7791f;--bad:#d64545}
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:14px/1.5 var(--sans)}
+header{display:flex;align-items:center;gap:12px;padding:18px 24px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+.logo{font-weight:700;font-size:18px;letter-spacing:-.02em}
+.logo span{color:var(--accent)}
+.tag{font:12px var(--mono);color:var(--muted);border:1px solid var(--line);padding:2px 8px;border-radius:999px}
+.live{display:inline-flex;align-items:center;gap:6px;color:var(--muted);font-size:12px;margin-left:auto}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--accent);box-shadow:0 0 0 0 var(--accent);animation:pulse 2s infinite}
+.dot.off{background:var(--bad);animation:none}
+@keyframes pulse{0%{box-shadow:0 0 0 0 color-mix(in srgb,var(--accent) 60%,transparent)}70%{box-shadow:0 0 0 8px transparent}100%{box-shadow:0 0 0 0 transparent}}
+main{max-width:1180px;margin:0 auto;padding:24px;display:grid;gap:20px}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}
+.tile{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px 16px}
+.tile .k{color:var(--muted);font-size:12px;text-transform:uppercase;letter-spacing:.06em}
+.tile .v{font:600 22px var(--mono);margin-top:4px;font-variant-numeric:tabular-nums}
+.grid2{display:grid;grid-template-columns:1.4fr 1fr;gap:20px}
+@media (max-width:900px){.grid2{grid-template-columns:1fr}}
+section{background:var(--panel);border:1px solid var(--line);border-radius:10px;overflow:hidden}
+section h2{margin:0;font-size:13px;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);padding:12px 16px;border-bottom:1px solid var(--line)}
+table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+th,td{text-align:left;padding:8px 16px;border-bottom:1px solid var(--line);white-space:nowrap}
+th{color:var(--muted);font-weight:500;font-size:12px}
+tbody tr:last-child td{border-bottom:0}
+tr.click{cursor:pointer}tr.click:hover td{background:color-mix(in srgb,var(--accent) 6%,transparent)}
+.mono{font-family:var(--mono);font-size:12.5px}
+.num{text-align:right}
+.bar{height:6px;background:var(--line);border-radius:3px;overflow:hidden;min-width:60px}
+.bar i{display:block;height:100%;background:var(--accent-2)}
+.pill{font-size:11px;padding:2px 8px;border-radius:999px;border:1px solid currentColor}
+.ok{color:var(--accent)}.warn{color:var(--warn)}.bad{color:var(--bad)}.muted{color:var(--muted)}
+.forms{display:grid;grid-template-columns:1fr 1fr;gap:20px}
+@media (max-width:900px){.forms{grid-template-columns:1fr}}
+.form{padding:16px;display:grid;gap:10px}
+.row{display:flex;gap:8px}
+input{flex:1;min-width:0;background:var(--bg);color:var(--text);border:1px solid var(--line);border-radius:8px;padding:9px 10px;font:12.5px var(--mono)}
+button{background:var(--accent);color:#04120d;border:0;border-radius:8px;padding:9px 14px;font-weight:600;cursor:pointer}
+button:hover{filter:brightness(1.08)}
+.out{font:12.5px var(--mono);white-space:pre-wrap;word-break:break-all;color:var(--muted);min-height:1.5em}
+.scroll{overflow-x:auto}
+dialog{background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:12px;max-width:820px;width:calc(100% - 32px);padding:0}
+dialog::backdrop{background:#0008}
+.dh{display:flex;justify-content:space-between;align-items:center;padding:12px 16px;border-bottom:1px solid var(--line)}
+.kv{display:grid;grid-template-columns:120px 1fr;gap:6px 12px;padding:16px;word-break:break-all}
+.kv div:nth-child(odd){color:var(--muted)}
+footer{color:var(--muted);font-size:12px;text-align:center;padding:8px 0 24px}
+</style>
+</head>
+<body>
+<header>
+  <div class="logo">q<span>chain</span></div>
+  <span class="tag" id="chain">chain —</span>
+  <span class="tag">ML-DSA-65 · ML-KEM-768 · SHA3-256</span>
+  <span class="live"><span class="dot" id="dot"></span><span id="livetxt">connecting</span></span>
+</header>
+<main>
+  <div class="tiles">
+    <div class="tile"><div class="k">Height</div><div class="v" id="t-height">—</div></div>
+    <div class="tile"><div class="k">Validators</div><div class="v" id="t-vals">—</div></div>
+    <div class="tile"><div class="k">Total stake</div><div class="v" id="t-stake">—</div></div>
+    <div class="tile"><div class="k">Supply</div><div class="v" id="t-supply">—</div></div>
+    <div class="tile"><div class="k">Burned</div><div class="v" id="t-burned">—</div></div>
+    <div class="tile"><div class="k">Peers</div><div class="v" id="t-peers">—</div></div>
+  </div>
+  <div class="grid2">
+    <section><h2>Latest blocks (final)</h2><div class="scroll"><table>
+      <thead><tr><th>Height</th><th>Hash</th><th class="num">Txs</th><th class="num">Votes</th><th>Proposer</th><th class="num">Age</th></tr></thead>
+      <tbody id="blocks"></tbody></table></div></section>
+    <section><h2>Validators</h2><div class="scroll"><table>
+      <thead><tr><th>Address</th><th class="num">Stake</th><th class="num">Delegated</th><th>Power</th><th>Status</th></tr></thead>
+      <tbody id="vals"></tbody></table></div></section>
+  </div>
+  <div class="forms">
+    <section><h2>Look up address</h2><div class="form">
+      <div class="row"><input id="acct" placeholder="64-char hex address" spellcheck="false"><button onclick="lookup()">Look up</button></div>
+      <div class="out" id="acct-out"></div></div></section>
+    <section><h2>Testnet faucet</h2><div class="form">
+      <div class="row"><input id="fa" placeholder="your address (qchain keygen)" spellcheck="false"><button onclick="faucet()">Get coins</button></div>
+      <div class="out" id="fa-out"></div></div></section>
+  </div>
+</main>
+<footer>Every block shown is final: signed by validators holding more than 2/3 of stake. No reorgs.</footer>
+<dialog id="dlg"><div class="dh"><strong id="dlg-t">Block</strong><button onclick="dlg.close()">Close</button></div><div id="dlg-b"></div></dialog>
+<script>
+const $=id=>document.getElementById(id);
+const fmt=n=>Number(n).toLocaleString();
+const sh=h=>h.slice(0,10)+'…'+h.slice(-4);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+async function j(u,o){const r=await fetch(u,o);const d=await r.json();if(!r.ok)throw new Error(d.error||r.status);return d}
+function age(ms){if(!ms)return'genesis';const s=Math.max(0,Math.round((Date.now()-ms)/1000));return s<60?s+'s':Math.round(s/60)+'m'}
+async function refresh(){
+  try{
+    const [s,b,v]=await Promise.all([j('/api/status'),j('/api/blocks?limit=12'),j('/api/validators')]);
+    $('chain').textContent='chain '+s.chain_id;
+    $('t-height').textContent=fmt(s.height);$('t-vals').textContent=s.validators;
+    $('t-stake').textContent=fmt(s.total_stake);$('t-supply').textContent=fmt(s.supply);
+    $('t-burned').textContent=fmt(s.burned);$('t-peers').textContent=s.peers;
+    $('blocks').innerHTML=b.map(x=>`<tr class="click" onclick="showBlock(${x.height})"><td class="mono">#${x.height}</td><td class="mono">${sh(x.hash)}</td><td class="num">${x.txs}</td><td class="num">${x.votes}</td><td class="mono muted">${sh(x.proposer)}</td><td class="num muted">${age(x.time)}</td></tr>`).join('');
+    $('vals').innerHTML=v.validators.sort((a,b)=>b.stake-a.stake).map(x=>{
+      const cls=x.status==='active'?'ok':x.status.startsWith('SLASHED')?'bad':'warn';
+      return `<tr class="click" onclick="$('acct').value='${x.address}';lookup()"><td class="mono">${sh(x.address)}</td><td class="num">${fmt(x.stake)}</td><td class="num muted">${x.delegated?fmt(x.delegated)+' @ '+(x.commission_bps/100)+'%':'—'}</td><td><div class="bar"><i style="width:${x.power_pct.toFixed(1)}%"></i></div></td><td><span class="pill ${cls}">${esc(x.status)}</span></td></tr>`}).join('');
+    if(s.faucet)$('fa').placeholder=`your address — ${fmt(s.faucet.amount)} coins per request`;
+    $('dot').classList.remove('off');$('livetxt').textContent='live';
+  }catch(e){$('dot').classList.add('off');$('livetxt').textContent='node unreachable'}
+}
+async function showBlock(h){
+  const b=await j('/api/block/'+h);
+  $('dlg-t').textContent='Block #'+b.height;
+  const txs=b.transactions.length?`<table><thead><tr><th>Tx</th><th>From</th><th>Type</th><th>Details</th></tr></thead><tbody>${b.transactions.map(t=>`<tr><td class="mono">${sh(t.id)}</td><td class="mono">${sh(t.from)}</td><td>${t.kind.type}</td><td class="mono">${t.kind.to?'→ '+sh(t.kind.to)+' ':''}${t.kind.amount!=null?fmt(t.kind.amount):''}${t.kind.offender?'offender '+sh(t.kind.offender):''}</td></tr>`).join('')}</tbody></table>`:'<div class="kv"><div>Transactions</div><div>none</div></div>';
+  $('dlg-b').innerHTML=`<div class="kv"><div>Hash</div><div class="mono">${b.hash}</div><div>Previous</div><div class="mono">${b.prev}</div><div>State root</div><div class="mono">${b.state_root}</div><div>Proposer</div><div class="mono">${b.proposer}</div><div>Round</div><div>${b.round}</div><div>Finality votes</div><div>${b.votes} ML-DSA signatures</div><div>Size</div><div>${fmt(b.bytes)} bytes</div></div><div class="scroll">${txs}</div>`;
+  $('dlg').showModal();
+}
+async function lookup(){
+  const a=$('acct').value.trim();
+  try{const r=await j('/api/account/'+a);$('acct-out').textContent=`balance ${fmt(r.balance)}   nonce ${r.nonce}   stake ${fmt(r.stake)}${r.validator_status?'   validator: '+r.validator_status:''}`}
+  catch(e){$('acct-out').textContent='error: '+e.message}
+}
+async function faucet(){
+  const a=$('fa').value.trim();
+  try{const r=await j('/api/faucet',{method:'POST',body:JSON.stringify({address:a})});$('fa-out').textContent=`sent ${fmt(r.amount)} coins — final in about a second (tx ${sh(r.tx)})`}
+  catch(e){$('fa-out').textContent='error: '+e.message}
+}
+refresh();setInterval(refresh,2000);
+</script>
+</body>
+</html>
