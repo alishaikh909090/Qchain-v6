@@ -202,6 +202,15 @@ struct Node {
     faucet_given: HashMap<String, u64>,
 }
 
+/// Atomically replace tip.bin (newest block, with its votes).
+fn write_tip(dir: &Path, b: &Block) {
+    let tmp = dir.join("tip.bin.tmp");
+    let mut f = File::create(&tmp).unwrap();
+    f.write_all(&bincode::serialize(b).unwrap()).unwrap();
+    f.sync_all().unwrap();
+    fs::rename(&tmp, dir.join("tip.bin")).unwrap();
+}
+
 fn now_ms() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis() as u64
 }
@@ -323,10 +332,16 @@ impl Node {
             }
             return false;
         }
-        let bytes = bincode::serialize(&b).unwrap();
-        self.store.write_all(&(bytes.len() as u32).to_be_bytes()).unwrap();
-        self.store.write_all(&bytes).unwrap();
-        self.store.sync_data().unwrap();
+        // disk layout: blocks.bin = finalized blocks WITHOUT their votes (certificate is in the next block),
+        // tip.bin = the newest block with its own votes. Order matters for crash safety.
+        let n = self.chain.blocks.len();
+        if n >= 3 {
+            let bytes = bincode::serialize(&self.chain.blocks[n - 2]).unwrap();
+            self.store.write_all(&(bytes.len() as u32).to_be_bytes()).unwrap();
+            self.store.write_all(&bytes).unwrap();
+            self.store.sync_data().unwrap();
+        }
+        write_tip(&self.data, &b);
         let s = &self.chain.state;
         println!(
             "[{}] FINAL #{} {} txs={} votes={} active={} power={} proposer={} round={}",
@@ -524,9 +539,17 @@ impl Node {
     }
 
     fn on_tx(&mut self, tx: Tx, from: u64) {
+        match self.admit_tx(tx, Some(from)) {
+            Ok(m) => self.reply_client(from, m),
+            Err(w) => self.reply_client(from, format!("rejected: {w}")),
+        }
+    }
+
+    /// Validate a transaction and put it in the mempool. Ok(message) or Err(reason).
+    fn admit_tx(&mut self, tx: Tx, from: Option<u64>) -> Result<String, String> {
         let id = tx.id();
         if self.mempool_ids.contains(&id) {
-            return self.reply_client(from, format!("accepted (already pending) {}", short(&id)));
+            return Ok(format!("accepted (already pending) {}", short(&id)));
         }
         let sender = tx.sender();
         let acct = self.chain.state.acct(&sender);
@@ -561,12 +584,12 @@ impl Node {
         };
         if let Some(w) = why.map(String::from).or(dry) {
             self.log(format!("REJECT tx {}: {}", short(&id), w));
-            return self.reply_client(from, format!("rejected: {w}"));
+            return Err(w);
         }
         self.mempool_ids.insert(id);
         self.mempool.push(tx.clone());
-        self.broadcast(Msg::Tx(tx), Some(from));
-        self.reply_client(from, format!("accepted {}", short(&id)));
+        self.broadcast(Msg::Tx(tx), from);
+        Ok(format!("accepted {}", short(&id)))
     }
 
     /// Token-bucket rate limit. Returns false if the peer was cut off.
@@ -674,16 +697,26 @@ impl Node {
             }
             Msg::GetBlocks { from } => {
                 let start = from.max(1) as usize;
-                let end = (start + SYNC_BATCH).min(self.chain.blocks.len());
+                // one extra block: its last_commit is the certificate of the last block we want to send
+                let end = (start + SYNC_BATCH + 1).min(self.chain.blocks.len());
                 if start < end {
                     self.send(pid, Msg::Blocks(self.chain.blocks[start..end].to_vec()));
                 }
             }
-            Msg::Blocks(v) => {
-                let full = v.len() == SYNC_BATCH;
+            Msg::Blocks(mut v) => {
+                let full = v.len() > SYNC_BATCH;
+                // restore certificates from the following block; the last one stays stripped unless it is a tip with votes
+                for i in 0..v.len().saturating_sub(1) {
+                    if v[i].votes.is_empty() {
+                        v[i].votes = v[i + 1].last_commit.clone();
+                    }
+                }
                 let mut n = 0;
                 for b in v {
                     if b.header.height == self.next_height() {
+                        if b.votes.is_empty() {
+                            break; // certificate arrives with the next batch
+                        }
                         if !self.commit_block(b, false, Some(pid)) {
                             break;
                         }
@@ -761,11 +794,11 @@ impl Node {
             }
             ApiReq::Blocks { limit } => {
                 let n = self.chain.blocks.len();
-                let list: Vec<_> = self.chain.blocks[n.saturating_sub(limit.min(100))..].iter().rev().map(block_summary).collect();
+                let list: Vec<_> = (n.saturating_sub(limit.min(100))..n).rev().filter_map(|i| self.chain.block_full(i)).map(|b| block_summary(&b)).collect();
                 ok_json(serde_json::json!(list))
             }
-            ApiReq::Block(h) => match self.chain.blocks.get(h as usize) {
-                Some(b) => ok_json(block_full(b)),
+            ApiReq::Block(h) => match self.chain.block_full(h as usize) {
+                Some(b) => ok_json(block_full(&b)),
                 None => err(404, "no such block"),
             },
             ApiReq::Validators => {
@@ -780,6 +813,7 @@ impl Node {
                             "stake": v.stake,
                             "delegated": v.delegated,
                             "commission_bps": v.commission_bps,
+                            "pending_commission": v.pending_commission.map(|(b, at)| serde_json::json!({"bps": b, "from_height": at})),
                             "power_pct": if v.active() && total > 0 { v.stake as f64 * 100.0 / total as f64 } else { 0.0 },
                             "missed": v.missed,
                             "status": v.status(),
@@ -788,6 +822,42 @@ impl Node {
                     .collect();
                 let ub: Vec<_> = s.unbonding.iter().map(|u| serde_json::json!({"owner": hex::encode(u.owner), "amount": u.amount, "release": u.release})).collect();
                 ok_json(serde_json::json!({"height": self.chain.height(), "total_stake": total, "validators": list, "unbonding": ub}))
+            }
+            ApiReq::AccountTxs(a) => {
+                let involves = |t: &Tx| {
+                    t.sender() == a
+                        || match &t.body.kind {
+                            TxKind::Transfer { to, .. } => *to == a,
+                            TxKind::Delegate { validator, .. } | TxKind::Undelegate { validator, .. } => *validator == a,
+                            TxKind::Evidence(e) => e.offender == a,
+                            _ => false,
+                        }
+                };
+                let mut out = vec![];
+                'outer: for b in self.chain.blocks.iter().rev() {
+                    for t in b.txs.iter().rev() {
+                        if involves(t) {
+                            out.push(tx_row(b, t));
+                            if out.len() >= 100 {
+                                break 'outer;
+                            }
+                        }
+                    }
+                }
+                ok_json(serde_json::json!(out))
+            }
+            ApiReq::RecentTxs { limit } => {
+                let limit = limit.clamp(1, 100);
+                let mut out = vec![];
+                'outer2: for b in self.chain.blocks.iter().rev() {
+                    for t in b.txs.iter().rev() {
+                        out.push(tx_row(b, t));
+                        if out.len() >= limit {
+                            break 'outer2;
+                        }
+                    }
+                }
+                ok_json(serde_json::json!(out))
             }
             ApiReq::Account(a) => {
                 let s = &self.chain.state;
@@ -799,9 +869,17 @@ impl Node {
                     "nonce": acct.nonce,
                     "stake": v.map(|v| v.stake).unwrap_or(0),
                     "validator_status": v.map(|v| v.status()),
+                    "has_pubkey": acct.pk.is_some(),
+                    "pending": self.mempool.iter().filter(|t| t.sender() == a).count(),
+                    "delegations": s.delegations.iter().filter(|((_, d), _)| *d == a).map(|((v, _), amt)| serde_json::json!({"validator": hex::encode(v), "amount": amt})).collect::<Vec<_>>(),
+                    "unbonding": s.unbonding.iter().filter(|u| u.owner == a).map(|u| serde_json::json!({"amount": u.amount, "release": u.release})).collect::<Vec<_>>(),
                     "height": self.chain.height(),
                 }))
             }
+            ApiReq::Tx(tx) => match self.admit_tx(tx, None) {
+                Ok(m) => ok_json(serde_json::json!({"ok": true, "message": m})),
+                Err(w) => err(400, &w),
+            },
             ApiReq::Genesis => ApiReply { status: 200, ctype: "application/octet-stream", body: self.genesis_bytes.clone() },
             ApiReq::Faucet { to, ip } => {
                 if self.faucet.is_none() {
@@ -860,6 +938,8 @@ pub fn run(dir: &Path, o: NodeOpts) {
         println!("[{}] {} trusted checkpoints loaded (latest at height {})", o.key, chain.checkpoints.len(), chain.checkpoints.keys().last().unwrap());
     }
     let path = data.join("blocks.bin");
+    // blocks.bin: heights 1..h-1 without votes; tip.bin: block h with its votes
+    let mut recs: Vec<(Block, usize)> = vec![];
     if let Ok(mut f) = File::open(&path) {
         let mut buf = vec![];
         f.read_to_end(&mut buf).unwrap();
@@ -867,14 +947,46 @@ pub fn run(dir: &Path, o: NodeOpts) {
         while i + 4 <= buf.len() {
             let len = u32::from_be_bytes(buf[i..i + 4].try_into().unwrap()) as usize;
             let Some(b) = buf.get(i + 4..i + 4 + len).and_then(de::<Block>) else { break };
-            if chain.commit(b).is_err() {
-                break;
-            }
             i += 4 + len;
+            recs.push((b, i));
         }
-        if i < buf.len() {
-            println!("[{}] truncating {} corrupt trailing bytes in store", o.key, buf.len() - i);
-            OpenOptions::new().write(true).open(&path).unwrap().set_len(i as u64).unwrap();
+    }
+    let mut tipb: Option<Block> = fs::read(data.join("tip.bin")).ok().and_then(|x| de::<Block>(&x));
+    // drop records the tip already covers (crash between the two writes)
+    if let Some(t) = &tipb {
+        while recs.last().is_some_and(|(b, _)| b.header.height >= t.header.height) {
+            recs.pop();
+        }
+        if t.header.height != recs.len() as u64 + 1 {
+            tipb = None; // gap: cannot trust it
+        }
+    }
+    if tipb.is_none() {
+        recs.pop(); // last stored block has no certificate without a tip
+    }
+    let mut seq: Vec<Block> = recs.iter().map(|(b, _)| b.clone()).collect();
+    if let Some(t) = tipb {
+        seq.push(t);
+    }
+    for i in 0..seq.len().saturating_sub(1) {
+        seq[i].votes = seq[i + 1].last_commit.clone();
+    }
+    for b in seq {
+        if chain.commit(b).is_err() {
+            break;
+        }
+    }
+    // normalize disk to what the chain accepted
+    {
+        let h = chain.height() as usize;
+        let keep = if h >= 2 { recs.get(h - 2).map(|r| r.1).unwrap_or(0) } else { 0 };
+        let f = OpenOptions::new().create(true).write(true).open(&path).unwrap();
+        if f.metadata().unwrap().len() as usize != keep {
+            println!("[{}] truncating store to the verified chain", o.key);
+        }
+        f.set_len(keep as u64).unwrap();
+        if h >= 1 {
+            write_tip(&data, chain.tip());
         }
     }
     let store = OpenOptions::new().create(true).append(true).open(&path).unwrap();
@@ -932,6 +1044,7 @@ pub fn run(dir: &Path, o: NodeOpts) {
         net.ensure_dialer(a.clone());
     }
 
+    let chain_tip_votes: BTreeMap<Address, Vote> = chain.tip().votes.iter().map(|v| (v.validator, v.clone())).collect();
     let mut n = Node {
         name: o.key.clone(),
         me,
@@ -956,7 +1069,7 @@ pub fn run(dir: &Path, o: NodeOpts) {
         votes: HashMap::new(),
         first_vote: HashMap::new(),
         reported: HashSet::new(),
-        late_votes: BTreeMap::new(),
+        late_votes: chain_tip_votes,
         locked: None,
         unjail_sent: 0,
         was_active: is_val,

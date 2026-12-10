@@ -1,0 +1,8 @@
+{
+  "name": "qchain-wallet",
+  "private": true,
+  "type": "module",
+  "scripts": { "build": "esbuild entry.mjs --bundle --minify --format=iife --outfile=../src/wallet.js" },
+  "dependencies": { "@noble/hashes": "^2.5.0", "@noble/post-quantum": "^0.8.0", "@scure/bip39": "^2.5.0" },
+  "devDependencies": { "esbuild": "^0.28.2" }
+}

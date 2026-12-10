@@ -17,10 +17,11 @@ against the stored key. Tested: missing key on first spend, wrong key for the ad
 a signature by someone else are all rejected; resync from genesis works with compact txs.
 
 ## Next savings, cheapest first (not built)
-1. **Votes are stored twice (~22% of a block).** Block N carries its finality votes, and block
-   N+1 carries them again as `last_commit`. Letting N+1's `last_commit` be the certificate for N
-   (as Tendermint does) removes the duplicate. Needs a consensus change: the tip's votes travel
-   separately until the next block exists.
+1. ~~Votes are stored twice~~ **DONE (v7).** Block N+1's `last_commit` is now the finality
+   certificate for block N (it must carry > 2/3 of the previous active set, or the block is
+   invalid). Older blocks drop their own copy: -45% on empty blocks, -22% on a 10-transfer block.
+   On disk: `blocks.bin` holds stripped blocks, `tip.bin` the newest block with its votes. On the
+   wire, sync batches send one extra block so the receiver can rebuild the last certificate.
 2. **ML-DSA-44 for ordinary transfers.** 2,420 B signature (-27%) at NIST security level 2
    instead of 3. A policy decision, not an engineering one.
 3. **A smaller signature scheme (Falcon / FN-DSA, ~666 B signature).** Largest single cut

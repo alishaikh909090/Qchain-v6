@@ -10,6 +10,8 @@
 //!   GET  /api/account/<hex>   balance, nonce, stake
 //!   GET  /api/genesis         genesis.bin (for new nodes joining)
 //!   POST /api/faucet          body: hex address -> test coins (rate-limited)
+//!   POST /api/tx              body: hex of a signed transaction (what the browser wallet sends)
+//!   GET  /wallet              the browser wallet
 
 use crate::chain::{Block, Tx, TxKind};
 use crate::crypto::*;
@@ -19,6 +21,8 @@ use std::thread;
 use std::time::Duration;
 
 const EXPLORER: &str = include_str!("explorer.html");
+const WALLET: &str = include_str!("wallet.html");
+const WALLET_JS: &str = include_str!("wallet.js");
 
 pub enum ApiReq {
     Status,
@@ -26,8 +30,14 @@ pub enum ApiReq {
     Block(u64),
     Validators,
     Account(Address),
+    /// transactions involving an address (sent or received), newest first
+    AccountTxs(Address),
+    /// most recent transactions on the chain
+    RecentTxs { limit: usize },
     Genesis,
     Faucet { to: Address, ip: String },
+    /// signed transaction submitted by a wallet
+    Tx(Tx),
 }
 
 pub struct ApiReply {
@@ -69,6 +79,14 @@ pub fn tx_json(t: &Tx) -> serde_json::Value {
     })
 }
 
+/// One transaction as an explorer row: who, what, to whom, how much, and where it was finalized.
+pub fn tx_row(b: &Block, t: &Tx) -> serde_json::Value {
+    let mut v = tx_json(t);
+    v["height"] = serde_json::json!(b.header.height);
+    v["time"] = serde_json::json!(b.header.time);
+    v
+}
+
 pub fn block_summary(b: &Block) -> serde_json::Value {
     serde_json::json!({
         "height": b.header.height,
@@ -104,6 +122,11 @@ fn route(method: &tiny_http::Method, url: &str, body: String, ip: String) -> Res
         (Get, ["api", "block", h]) => h.parse().map(ApiReq::Block).map_err(|_| err(400, "bad height")),
         (Get, ["api", "validators"]) => Ok(ApiReq::Validators),
         (Get, ["api", "account", a]) => parse_addr(a).map(ApiReq::Account).ok_or_else(|| err(400, "bad address (64 hex chars)")),
+        (Get, ["api", "account", a, "txs"]) => parse_addr(a).map(ApiReq::AccountTxs).ok_or_else(|| err(400, "bad address (64 hex chars)")),
+        (Get, ["api", "txs"]) => {
+            let limit = query.split('&').find_map(|kv| kv.strip_prefix("limit=")).and_then(|v| v.parse().ok()).unwrap_or(20);
+            Ok(ApiReq::RecentTxs { limit })
+        }
         (Get, ["api", "genesis"]) => Ok(ApiReq::Genesis),
         (Post, ["api", "faucet"]) => {
             let raw = serde_json::from_str::<serde_json::Value>(&body)
@@ -111,6 +134,14 @@ fn route(method: &tiny_http::Method, url: &str, body: String, ip: String) -> Res
                 .and_then(|v| v.get("address").and_then(|a| a.as_str()).map(String::from))
                 .unwrap_or(body);
             parse_addr(&raw).map(|to| ApiReq::Faucet { to, ip }).ok_or_else(|| err(400, "bad address (64 hex chars)"))
+        }
+        (Post, ["api", "tx"]) => {
+            let raw = serde_json::from_str::<serde_json::Value>(&body)
+                .ok()
+                .and_then(|v| v.get("tx").and_then(|a| a.as_str()).map(String::from))
+                .unwrap_or(body);
+            let bytes = hex::decode(raw.trim().trim_matches('"')).map_err(|_| err(400, "tx must be hex"))?;
+            crate::crypto::de::<Tx>(&bytes).map(ApiReq::Tx).ok_or_else(|| err(400, "cannot decode transaction"))
         }
         _ => Err(err(404, "not found")),
     }
@@ -123,9 +154,13 @@ pub fn serve(addr: &str, ev: Sender<Ev>) {
             let url = rq.url().to_string();
             let reply = if url == "/" || url.starts_with("/?") {
                 ApiReply { status: 200, ctype: "text/html; charset=utf-8", body: EXPLORER.as_bytes().to_vec() }
+            } else if url == "/wallet" || url.starts_with("/wallet?") {
+                ApiReply { status: 200, ctype: "text/html; charset=utf-8", body: WALLET.as_bytes().to_vec() }
+            } else if url == "/wallet.js" {
+                ApiReply { status: 200, ctype: "text/javascript; charset=utf-8", body: WALLET_JS.as_bytes().to_vec() }
             } else {
                 let mut body = String::new();
-                let _ = std::io::Read::read_to_string(&mut std::io::Read::take(rq.as_reader(), 4096), &mut body);
+                let _ = std::io::Read::read_to_string(&mut std::io::Read::take(rq.as_reader(), 16384), &mut body);
                 let ip = rq.remote_addr().map(|a| a.ip().to_string()).unwrap_or_default();
                 match route(rq.method(), &url, body, ip) {
                     Err(e) => e,

@@ -191,6 +191,7 @@ pub fn selftest() {
     let t = Instant::now();
     c.replay_verify(&g).expect("resync");
     let bytes: usize = c.blocks.iter().map(|b| bincode::serialize(b).unwrap().len()).sum();
+    dedupe_test(&g, &vals);
     println!("fresh-node resync: {} blocks re-verified in {:?} ({} KB)", c.blocks.len(), t.elapsed(), bytes / 1024);
     anchor_test();
     delegation_test();
@@ -239,7 +240,7 @@ fn anchor_test() {
     let mut fresh = Chain::from_genesis(&g);
     fresh.checkpoints.insert(h, hh);
     let mut rejected_at = None;
-    for b in &forged.blocks[1..] {
+    for b in &forged.full_blocks()[1..] {
         if let Err(e) = fresh.commit(b.clone()) {
             rejected_at = Some((b.header.height, e));
             break;
@@ -250,7 +251,7 @@ fn anchor_test() {
     assert!(matches!(e, Reject::CheckpointMismatch));
     let mut ok = Chain::from_genesis(&g);
     ok.checkpoints.insert(h, hh);
-    for b in &honest.blocks[1..] {
+    for b in &honest.full_blocks()[1..] {
         ok.commit(b.clone()).unwrap();
     }
     println!("  honest history still accepted by the checkpointed node ({} blocks)", ok.blocks.len() - 1);
@@ -310,7 +311,10 @@ fn delegation_test() {
     }
     let d = run(&mut c, &[Tx::build(&vals[0], TxKind::SetCommission { bps: 2000 }, 1, 0, CID)], &all);
     assert!(d.is_empty());
-    println!("  val0 sets commission to 20% (allowed)");
+    let vi = &c.state.validators[&v0];
+    assert_eq!(vi.commission_bps, 1000);
+    assert!(vi.pending_commission.is_some_and(|(b, at)| b == 2000 && at == c.height() + COMMISSION_DELAY));
+    println!("  val0 announces 20% (was 10%): still 10% now, takes effect at block #{} ({COMMISSION_DELAY} blocks notice)", c.height() + COMMISSION_DELAY);
 
     // rewards: run until val0 proposes several times
     let (a0, v0b0) = (c.state.acct(&alice.address()).balance, c.state.acct(&v0).balance);
@@ -323,6 +327,17 @@ fn delegation_test() {
     let (a1, v0b1) = (c.state.acct(&alice.address()).balance, c.state.acct(&v0).balance);
     println!("  40 blocks, val0 proposed {v0_blocks}: alice earned {} (no server needed), val0 earned {} (own share + 20% commission)", a1 - a0, v0b1 - v0b0);
     assert!(a1 > a0 && v0b1 > v0b0 || v0_blocks == 0);
+    assert_eq!(c.state.validators[&v0].commission_bps, 2000);
+    assert!(c.state.validators[&v0].pending_commission.is_none());
+    println!("  after the notice period the 20% commission is live");
+    run(&mut c, &[Tx::build(&vals[0], TxKind::SetCommission { bps: 1500 }, 1, 1, CID)], &all);
+    assert_eq!(c.state.validators[&v0].commission_bps, 1500);
+    println!("  val0 lowers it to 15%: applies immediately");
+    run(&mut c, &[Tx::build(&vals[0], TxKind::SetCommission { bps: 4000 }, 1, 2, CID)], &all);
+    run(&mut c, &[Tx::build(&vals[0], TxKind::SetCommission { bps: 1000 }, 1, 3, CID)], &all);
+    let vi = &c.state.validators[&v0];
+    assert!(vi.commission_bps == 1000 && vi.pending_commission.is_none());
+    println!("  announcing 40% then lowering to 10% cancels the pending raise");
     invariants(&c, g_supply);
 
     // undelegate -> unbonding
@@ -374,7 +389,7 @@ fn ser<T: serde::Serialize>(t: &T) -> usize {
 
 /// Where do the bytes go? Builds blocks of 10 transfers (4 validators) and breaks the last one down.
 pub fn sizes() {
-    println!("== block size breakdown (4 validators, 10 transfers per block) ==\n");
+    println!("== block size breakdown (4 validators, 10 transfers per block, archived form: votes stored once) ==\n");
     let vals: Vec<Keypair> = (0..4).map(|_| Keypair::generate()).collect();
     let users: Vec<Keypair> = (0..10).map(|_| Keypair::generate()).collect();
     let g = Genesis {
@@ -391,7 +406,9 @@ pub fn sizes() {
         assert!(d.is_empty());
         c.commit(b).unwrap();
         if round == 0 {
-            first = Some(c.tip().clone());
+            let mut f = c.tip().clone();
+            f.votes.clear(); // archived form: the certificate lives in the next block's last_commit
+            first = Some(f);
         }
     }
     let show = |label: &str, b: &Block| {
@@ -413,7 +430,7 @@ pub fn sizes() {
     };
     let a = show("block with first-time senders", first.as_ref().unwrap());
     println!();
-    let b = show("block with returning senders ", c.tip());
+    let b = show("block with returning senders ", &c.blocks[c.blocks.len() - 2]);
     println!("\nA plain transfer carries ~{} bytes of cryptography; Bitcoin's is ~100.", {
         let t = &c.tip().txs[0];
         t.sig.len() + pk_bytes(t)
@@ -462,4 +479,44 @@ fn pubkey_test() {
     c.commit(b).unwrap();
     println!("  first spend {first_len} B (carries key), later spends {second_len} B (chain remembers it): {} B saved each", first_len - second_len);
     c.replay_verify(&g).expect("resync with compact txs");
+}
+
+/// Vote deduplication: the certificate of block N lives in block N+1's last_commit.
+fn dedupe_test(g: &Genesis, vals: &[Keypair]) {
+    println!("\nvote deduplication (certificate stored once):");
+    let mut c = Chain::from_genesis(g);
+    for _ in 0..6 {
+        let (b, _) = next(&c, vals, &[], &[0, 1, 2, 3]);
+        c.commit(b).unwrap();
+    }
+    let stripped = c.blocks[1..c.blocks.len() - 1].iter().all(|b| b.votes.is_empty());
+    assert!(stripped && !c.tip().votes.is_empty());
+    println!("  old blocks keep no votes of their own; tip keeps its votes   -> ok");
+    let stored: usize = c.blocks.iter().map(|b| bincode::serialize(b).unwrap().len()).sum();
+    let full: usize = c.full_blocks().iter().map(|b| bincode::serialize(b).unwrap().len()).sum();
+    println!("  6 empty blocks: {} B stored vs {} B with duplicated votes ({:.0}% smaller)", stored, full, 100.0 - stored as f64 * 100.0 / full as f64);
+    c.replay_verify(g).expect("replay from stripped storage");
+    println!("  full replay from stripped blocks                              -> ok");
+
+    // a proposer must carry a real quorum certificate for the tip
+    let leader = c.proposer_for(c.height() + 1, 0);
+    let few: Vec<Vote> = c.tip().votes.iter().take(2).cloned().collect(); // 2/4 stake
+    let (b, _) = c.propose(leader, 0, &[], few, 99);
+    check("last_commit below 2/3", c.validate_proposal(&b));
+    let (b, _) = c.propose(leader, 0, &[], vec![], 99);
+    check("empty last_commit", c.validate_proposal(&b));
+
+    // sync: a stripped batch can be completed from the following block
+    let mut fresh = Chain::from_genesis(g);
+    let mut batch: Vec<Block> = c.blocks[1..].to_vec();
+    for i in 0..batch.len() - 1 {
+        if batch[i].votes.is_empty() {
+            batch[i].votes = batch[i + 1].last_commit.clone();
+        }
+    }
+    for b in batch {
+        fresh.commit(b).unwrap();
+    }
+    assert_eq!(fresh.tip().header.hash(), c.tip().header.hash());
+    println!("  fresh node synced {} blocks from stripped batch               -> ok", fresh.height());
 }

@@ -62,5 +62,18 @@ Manual:
 - No validator-count cap; reward payout loops over a validator's delegators each block (fine for a testnet, needs a reward-index design at scale)
 - Anchors are published manually; next: an automatic anchoring service and a Bitcoin-side verifier (SPV proof)
 - Full Tendermint lock/unlock rules (a malicious leader that equivocates can currently stall a height; it cannot fork it)
-- Signatures are still 3.3 KB each; see COMPRESSION.md (votes stored twice, ML-DSA-44, Falcon, then STARK aggregation)
+- Signatures are still 3.3 KB each; see COMPRESSION.md (votes now stored once; next ML-DSA-44, Falcon, then STARK aggregation)
 - Bitcoin checkpointing
+
+
+## Browser wallet
+
+Every node started with `--http` serves a wallet at `/wallet` (the explorer links to it).
+
+- The key is made in the browser (ML-DSA-65), shown as 24 recovery words, and stored encrypted
+  (PBKDF2 + AES-GCM) in that browser. The server never sees it; it only receives signed transactions (`POST /api/tx`).
+- Send, stake/unstake, delegate/undelegate, faucet, balance, activity. Works on mobile.
+- The signing code is JavaScript (`wallet-src/`, `@noble/post-quantum`); `src/wallet.js` is its bundle
+  (`cd wallet-src && npm i && npm run build`). It signs exactly like the Rust code: `wallet-src/interop.mjs`
+  checks a JS-signed transaction against a running node.
+- Testnet only, unaudited. The recovery phrase is the only backup.

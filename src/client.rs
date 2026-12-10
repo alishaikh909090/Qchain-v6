@@ -8,7 +8,7 @@ use crate::p2p::{self, Msg, Reader, Writer};
 use rand_core::{OsRng, RngCore};
 use std::fs;
 use std::net::TcpStream;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 pub struct Conn {
@@ -62,7 +62,7 @@ fn resolve(dir: &Path, who: &str) -> Address {
     hex::decode(who).ok().and_then(|v| v.try_into().ok()).expect("unknown wallet name / bad hex address")
 }
 
-pub fn init(dir: &Path, validators: usize, wallets: &[String], chain_id: u32) {
+pub fn init(dir: &Path, validators: usize, wallets: &[String], chain_id: u32, pubkeys: &[PathBuf]) {
     fs::create_dir_all(dir.join("keys")).unwrap();
     let seed = |name: &str| {
         let mut s = [0u8; 32];
@@ -70,7 +70,21 @@ pub fn init(dir: &Path, validators: usize, wallets: &[String], chain_id: u32) {
         fs::write(dir.join("keys").join(format!("{name}.seed")), hex::encode(s)).unwrap();
         Keypair::from_seed(&s)
     };
-    let vals: Vec<(Vec<u8>, u64)> = (0..validators).map(|i| (seed(&format!("val{i}")).pk, 100_000)).collect();
+    // genesis validators: either public keys supplied by their operators (private keys never meet), or generated here
+    let vals: Vec<(Vec<u8>, u64)> = if pubkeys.is_empty() {
+        (0..validators).map(|i| (seed(&format!("val{i}")).pk, 100_000)).collect()
+    } else {
+        let mut v: Vec<(Vec<u8>, u64)> = vec![];
+        for f in pubkeys {
+            let pk = hex::decode(fs::read_to_string(f).unwrap_or_else(|_| panic!("cannot read {}", f.display())).trim()).expect("pubkey file must be hex");
+            assert_eq!(pk.len(), fips204::ml_dsa_65::PK_LEN, "{}: not an ML-DSA-65 public key", f.display());
+            assert!(!v.iter().any(|(k, _)| *k == pk), "duplicate public key {}", f.display());
+            println!("validator {}  from {}", hex::encode(address_of(&pk)), f.display());
+            v.push((pk, 100_000));
+        }
+        v
+    };
+    let validators = vals.len();
     let mut alloc = vec![];
     for w in wallets {
         let k = seed(w);
@@ -98,6 +112,9 @@ pub fn keygen(dir: &Path, name: &str) {
         use std::os::unix::fs::PermissionsExt;
         fs::set_permissions(&p, fs::Permissions::from_mode(0o600)).unwrap();
     }
+    let pubf = dir.join("keys").join(format!("{name}.pub"));
+    fs::write(&pubf, hex::encode(&Keypair::from_seed(&s).pk)).unwrap();
+    println!("public key (safe to share, e.g. to be a genesis validator): {}", pubf.display());
     println!("key saved to {}  (BACK THIS FILE UP; anyone with it controls your coins)", p.display());
     println!("address: {}", hex::encode(Keypair::from_seed(&s).address()));
 }
@@ -204,7 +221,7 @@ pub fn undelegate(dir: &Path, node: &str, from: &str, validator: &str, amount: u
 }
 
 pub fn commission(dir: &Path, node: &str, from: &str, bps: u64) {
-    submit(dir, node, from, TxKind::SetCommission { bps }, 1, &format!("{from} sets commission to {}%", bps as f64 / 100.0));
+    submit(dir, node, from, TxKind::SetCommission { bps }, 1, &format!("{from} sets commission to {}% (an increase applies after {COMMISSION_DELAY} blocks; a decrease at once)", bps as f64 / 100.0));
 }
 
 pub fn validators(dir: &Path, node: &str) {
@@ -220,7 +237,8 @@ pub fn validators(dir: &Path, node: &str) {
             let pct = if v.active() && total > 0 { format!("{:.1}%", v.stake as f64 * 100.0 / total as f64) } else { "-".into() };
             let n = nm.get(a).cloned().unwrap_or_else(|| short(a));
             let own = v.stake - v.delegated;
-            let del = if v.delegated > 0 { format!("own={own} delegated={} comm={}%", v.delegated, v.commission_bps as f64 / 100.0) } else { String::new() };
+            let rising = v.pending_commission.map(|(b, at)| format!(" -> {}% from #{at}", b as f64 / 100.0)).unwrap_or_default();
+            let del = if v.delegated > 0 || !rising.is_empty() { format!("own={own} delegated={} comm={}%{rising}", v.delegated, v.commission_bps as f64 / 100.0) } else { String::new() };
             println!("  {n:<6} stake={:<7} power={:<6} missed={:<2} {:<22} {del}", v.stake, pct, v.missed, v.status());
         }
         for (val, del, amt) in &delegations {

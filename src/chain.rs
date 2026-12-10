@@ -23,6 +23,9 @@ pub const BLOCK_REWARD: u64 = 1000;
 pub const MIN_SELF_STAKE: u64 = 5_000;
 pub const DEFAULT_COMMISSION_BPS: u64 = 1000; // 10%
 pub const MAX_COMMISSION_BPS: u64 = 5000; // 50%
+/// A commission INCREASE takes effect this many blocks after it is announced, so delegators can leave first.
+/// A decrease is immediate.
+pub const COMMISSION_DELAY: u64 = 20;
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Genesis {
@@ -174,6 +177,8 @@ pub struct ValInfo {
     pub stake: u64,
     pub delegated: u64,
     pub commission_bps: u64,
+    /// announced increase: (new bps, block height from which it applies)
+    pub pending_commission: Option<(u64, u64)>,
     pub missed: u32,
     pub jailed: bool,
     pub jail_release: u64,
@@ -345,6 +350,7 @@ pub fn apply_tx(s: &mut State, tx: &Tx, chain_id: u32, proposer: &Address, heigh
                 stake: 0,
                 delegated: 0,
                 commission_bps: DEFAULT_COMMISSION_BPS,
+                pending_commission: None,
                 missed: 0,
                 jailed: false,
                 jail_release: 0,
@@ -402,7 +408,13 @@ pub fn apply_tx(s: &mut State, tx: &Tx, chain_id: u32, proposer: &Address, heigh
             if *bps > MAX_COMMISSION_BPS {
                 return Err(Reject::BadCommission);
             }
-            t.validators.get_mut(&from).ok_or(Reject::NotValidator)?.commission_bps = *bps;
+            let v = t.validators.get_mut(&from).ok_or(Reject::NotValidator)?;
+            if *bps <= v.commission_bps {
+                v.commission_bps = *bps; // lowering is always immediate (and cancels a pending raise)
+                v.pending_commission = None;
+            } else {
+                v.pending_commission = Some((*bps, height + COMMISSION_DELAY)); // raising waits, delegators can leave
+            }
         }
         TxKind::Unjail => {
             let v = t.validators.get_mut(&from).ok_or(Reject::NotValidator)?;
@@ -476,6 +488,15 @@ fn begin_block(s: &mut State, height: u64, last_commit: &[Vote], proposer: &Addr
     for (o, a) in matured {
         s.credit(o, a)?;
     }
+    // 1b. announced commission increases that have come due
+    for v in s.validators.values_mut() {
+        if let Some((bps, at)) = v.pending_commission {
+            if at <= height {
+                v.commission_bps = bps;
+                v.pending_commission = None;
+            }
+        }
+    }
     // 2. downtime: who failed to sign the previous block?
     if height > 1 {
         let signed: BTreeSet<Address> = last_commit.iter().map(|v| v.validator).collect();
@@ -532,6 +553,9 @@ pub struct Chain {
     pub checkpoints: std::collections::BTreeMap<u64, Hash>,
     pub blocks: Vec<Block>,
     pub state: State,
+    /// Active set BEFORE the tip block was applied: the voters that certified the tip.
+    /// The tip's certificate is carried by the next block's `last_commit`, so older blocks drop their own copy.
+    pub prev_active: Vec<(Address, u64)>,
 }
 
 impl Chain {
@@ -543,7 +567,7 @@ impl Chain {
         for (pk, stake) in &g.validators {
             state.validators.insert(
                 address_of(pk),
-                ValInfo { pk: pk.clone(), stake: *stake, delegated: 0, commission_bps: DEFAULT_COMMISSION_BPS, missed: 0, jailed: false, jail_release: 0, tombstoned: false },
+                ValInfo { pk: pk.clone(), stake: *stake, delegated: 0, commission_bps: DEFAULT_COMMISSION_BPS, pending_commission: None, missed: 0, jailed: false, jail_release: 0, tombstoned: false },
             );
         }
         let header = Header {
@@ -557,11 +581,13 @@ impl Chain {
             proposer: [0; 32],
             time: 0,
         };
+        let prev_active = state.active_set();
         Chain {
             chain_id: g.chain_id,
             checkpoints: Default::default(),
             blocks: vec![Block { header, txs: vec![], last_commit: vec![], votes: vec![] }],
             state,
+            prev_active,
         }
     }
 
@@ -587,6 +613,7 @@ impl Chain {
     pub fn propose(&self, proposer: Address, round: u32, mempool: &[Tx], last_commit: Vec<Vote>, time: u64) -> (Block, Vec<(Hash, Reject)>) {
         let height = self.height() + 1;
         let mut s = self.state.clone();
+        let last_commit: Vec<Vote> = last_commit.into_iter().filter(|v| self.prev_active.iter().any(|(a, _)| *a == v.validator)).collect();
         begin_block(&mut s, height, &last_commit, &proposer).expect("begin_block");
         let mut txs = vec![];
         let mut dropped = vec![];
@@ -638,12 +665,21 @@ impl Chain {
         if h.height == 1 && !b.last_commit.is_empty() {
             return Err(Reject::BadLastCommit);
         }
+        // ...and it IS the finality certificate of the tip: voters of the previous active set, > 2/3 of its power.
         let tip = self.tip().header.hash();
         let mut seen = BTreeSet::new();
         for v in &b.last_commit {
             let ok = seen.insert(v.validator)
+                && self.prev_active.iter().any(|(a, _)| *a == v.validator)
                 && self.state.validators.get(&v.validator).is_some_and(|vi| verify(&vi.pk, &tip, &v.sig, CTX_VOTE));
             if !ok {
+                return Err(Reject::BadLastCommit);
+            }
+        }
+        if h.height > 1 {
+            let total: u64 = self.prev_active.iter().map(|(_, s)| s).sum();
+            let have: u64 = self.prev_active.iter().filter(|(a, _)| seen.contains(a)).map(|(_, s)| s).sum();
+            if have * 3 <= total * 2 {
                 return Err(Reject::BadLastCommit);
             }
         }
@@ -682,15 +718,42 @@ impl Chain {
 
     pub fn commit(&mut self, b: Block) -> Result<(), Reject> {
         let s = self.validate(&b)?;
+        let pre = self.state.active_set();
         self.state = s;
         self.blocks.push(b);
+        self.prev_active = pre;
+        // the previous tip's certificate now lives in this block's last_commit: drop the duplicate
+        let n = self.blocks.len();
+        if n >= 3 {
+            self.blocks[n - 2].votes = vec![];
+        }
         Ok(())
+    }
+
+    /// One block with its certificate restored.
+    pub fn block_full(&self, h: usize) -> Option<Block> {
+        let mut b = self.blocks.get(h)?.clone();
+        if h >= 1 {
+            if let Some(next) = self.blocks.get(h + 1) {
+                b.votes = next.last_commit.clone();
+            }
+        }
+        Some(b)
+    }
+
+    /// Blocks with certificates restored (block i's votes = block i+1's last_commit).
+    pub fn full_blocks(&self) -> Vec<Block> {
+        let mut v = self.blocks.clone();
+        for i in 1..v.len().saturating_sub(1) {
+            v[i].votes = self.blocks[i + 1].last_commit.clone();
+        }
+        v
     }
 
     /// Re-verify the entire chain from genesis (what a fresh node does on sync).
     pub fn replay_verify(&self, g: &Genesis) -> Result<(), (u64, Reject)> {
         let mut c = Chain::from_genesis(g);
-        for b in &self.blocks[1..] {
+        for b in &self.full_blocks()[1..] {
             c.commit(b.clone()).map_err(|e| (b.header.height, e))?;
         }
         Ok(())

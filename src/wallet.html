@@ -1,0 +1,233 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>qchain wallet</title>
+<style>
+:root{
+  --bg:#0b0d10;--panel:#12161b;--line:#222a33;--text:#e6e9ee;--muted:#8b95a3;
+  --accent:#4fd1a5;--accent-2:#7aa7ff;--warn:#f0b95a;--bad:#ff6b6b;
+  --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  --sans:Inter,system-ui,-apple-system,Segoe UI,Roboto,sans-serif;
+}
+@media (prefers-color-scheme: light){
+  :root{--bg:#f6f7f9;--panel:#fff;--line:#e3e6eb;--text:#14181d;--muted:#5d6774;--accent:#0f9d74;--accent-2:#2f63d6;--warn:#b7791f;--bad:#d64545}
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:14px/1.5 var(--sans)}
+header{display:flex;align-items:center;gap:12px;padding:18px 24px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+.logo{font-weight:700;font-size:18px;letter-spacing:-.02em}
+.logo span{color:var(--accent)}
+.tag{font:12px var(--mono);color:var(--muted);border:1px solid var(--line);padding:2px 8px;border-radius:999px}
+.live{display:inline-flex;align-items:center;gap:6px;color:var(--muted);font-size:12px;margin-left:auto}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--accent);box-shadow:0 0 0 0 var(--accent);animation:pulse 2s infinite}
+.dot.off{background:var(--bad);animation:none}
+@keyframes pulse{0%{box-shadow:0 0 0 0 color-mix(in srgb,var(--accent) 60%,transparent)}70%{box-shadow:0 0 0 8px transparent}100%{box-shadow:0 0 0 0 transparent}}
+main{max-width:1180px;margin:0 auto;padding:24px;display:grid;gap:20px}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}
+.tile{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px 16px}
+.tile .k{color:var(--muted);font-size:12px;text-transform:uppercase;letter-spacing:.06em}
+.tile .v{font:600 22px var(--mono);margin-top:4px;font-variant-numeric:tabular-nums}
+.grid2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:20px}
+@media (max-width:900px){.grid2{grid-template-columns:1fr}}
+section{background:var(--panel);border:1px solid var(--line);border-radius:10px;overflow:hidden}
+section h2{margin:0;font-size:13px;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);padding:12px 16px;border-bottom:1px solid var(--line)}
+table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+th,td{text-align:left;padding:8px 16px;border-bottom:1px solid var(--line);white-space:nowrap}
+th{color:var(--muted);font-weight:500;font-size:12px}
+tbody tr:last-child td{border-bottom:0}
+tr.click{cursor:pointer}tr.click:hover td{background:color-mix(in srgb,var(--accent) 6%,transparent)}
+.mono{font-family:var(--mono);font-size:12.5px}
+.num{text-align:right}
+.bar{height:6px;background:var(--line);border-radius:3px;overflow:hidden;min-width:36px}
+.bar i{display:block;height:100%;background:var(--accent-2)}
+.pill{font-size:11px;padding:2px 8px;border-radius:999px;border:1px solid currentColor}
+.ok{color:var(--accent)}.warn{color:var(--warn)}.bad{color:var(--bad)}.muted{color:var(--muted)}
+.forms{display:grid;grid-template-columns:1fr 1fr;gap:20px}
+@media (max-width:900px){.forms{grid-template-columns:1fr}}
+.form{padding:16px;display:grid;gap:10px}
+.row{display:flex;gap:8px}
+input{flex:1;min-width:0;background:var(--bg);color:var(--text);border:1px solid var(--line);border-radius:8px;padding:9px 10px;font:12.5px var(--mono)}
+button{background:var(--accent);color:#04120d;border:0;border-radius:8px;padding:9px 14px;font-weight:600;cursor:pointer}
+button:hover{filter:brightness(1.08)}
+.out{font:12.5px var(--mono);white-space:pre-wrap;word-break:break-all;color:var(--muted);min-height:1.5em}
+.scroll{overflow-x:auto}
+dialog{background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:12px;max-width:820px;width:calc(100% - 32px);padding:0}
+dialog::backdrop{background:#0008}
+.dh{display:flex;justify-content:space-between;align-items:center;padding:12px 16px;border-bottom:1px solid var(--line)}
+.kv{display:grid;grid-template-columns:120px 1fr;gap:6px 12px;padding:16px;word-break:break-all}
+.kv div:nth-child(odd){color:var(--muted)}
+footer{color:var(--muted);font-size:12px;text-align:center;padding:8px 0 24px}
+
+.wrap{max-width:760px;margin:0 auto;padding:24px;display:grid;gap:16px}
+.hide{display:none!important}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:20px;display:grid;gap:12px}
+.card h1{margin:0;font-size:20px;letter-spacing:-.02em}
+.card p{margin:0;color:var(--muted)}
+.btns{display:flex;gap:10px;flex-wrap:wrap}
+button.sec{background:transparent;color:var(--text);border:1px solid var(--line)}
+button.danger{background:transparent;color:var(--bad);border:1px solid var(--bad)}
+button:disabled{opacity:.5;cursor:default}
+textarea{width:100%;min-height:92px;background:var(--bg);color:var(--text);border:1px solid var(--line);border-radius:8px;padding:10px;font:13px var(--mono);resize:vertical}
+.words{display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:8px}
+.words span{background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:6px 10px;font:13px var(--mono)}
+.words b{color:var(--muted);font-weight:400;margin-right:6px}
+.notice{border:1px solid var(--warn);color:var(--warn);border-radius:8px;padding:10px 12px;font-size:13px}
+.bal{font:700 34px var(--mono);letter-spacing:-.02em}
+.sub{color:var(--muted);font-size:12px;text-transform:uppercase;letter-spacing:.06em}
+.addr{font:12.5px var(--mono);word-break:break-all;color:var(--muted)}
+.tabs{display:flex;gap:6px;border-bottom:1px solid var(--line);padding-bottom:10px;flex-wrap:wrap}
+.tabs button{background:transparent;color:var(--muted);border:1px solid transparent;padding:7px 12px}
+.tabs button.on{color:var(--text);border-color:var(--line);background:var(--bg)}
+label{font-size:12px;color:var(--muted);display:grid;gap:4px}
+.stack{display:grid;gap:10px}
+.msg{font:12.5px var(--mono);word-break:break-all;min-height:1.4em}
+.hist{display:grid;gap:6px;font:12.5px var(--mono)}
+.hist div{display:flex;justify-content:space-between;gap:10px;border-bottom:1px solid var(--line);padding:6px 0}
+select{flex:1;min-width:0;background:var(--bg);color:var(--text);border:1px solid var(--line);border-radius:8px;padding:9px 10px;font:12.5px var(--mono)}
+</style>
+</head>
+<body>
+<header>
+  <div class="logo">q<span>chain</span> wallet</div>
+  <span class="tag">testnet</span>
+  <span class="tag">ML-DSA-65 · quantum-safe keys</span>
+  <a class="live" href="/" style="color:var(--muted);text-decoration:none">explorer &rarr;</a>
+</header>
+<div class="wrap">
+
+<!-- first visit -->
+<div class="card hide" id="v-welcome">
+  <h1>Your quantum-safe wallet</h1>
+  <p>Your key is created in this browser and never leaves it. Nobody, including this server, can move your coins without your key.</p>
+  <div class="btns"><button id="b-new">Create new wallet</button><button class="sec" id="b-import">Import recovery phrase</button></div>
+  <div class="notice">Testnet only. Test coins have no value. This software is unaudited.</div>
+</div>
+
+<!-- create -->
+<div class="card hide" id="v-create">
+  <h1>Write down your recovery phrase</h1>
+  <p>These 24 words are your wallet. Anyone who has them can take your coins; if you lose them and this browser's data, the coins are gone for good. There is no reset.</p>
+  <div class="words" id="words"></div>
+  <label><span><input type="checkbox" id="saved" style="flex:none"> I wrote the 24 words down and keep them private</span></label>
+  <label>Choose a password for this browser <input type="password" id="pw1" autocomplete="new-password" placeholder="at least 8 characters"></label>
+  <label>Repeat password <input type="password" id="pw2" autocomplete="new-password"></label>
+  <div class="msg bad" id="m-create"></div>
+  <div class="btns"><button id="b-create">Create wallet</button><button class="sec" data-go="welcome">Back</button></div>
+</div>
+
+<!-- import -->
+<div class="card hide" id="v-import">
+  <h1>Import recovery phrase</h1>
+  <label>24 words, separated by spaces<textarea id="imp" spellcheck="false" autocomplete="off"></textarea></label>
+  <label>Choose a password for this browser <input type="password" id="ipw1" autocomplete="new-password" placeholder="at least 8 characters"></label>
+  <div class="msg bad" id="m-import"></div>
+  <div class="btns"><button id="b-doimport">Import</button><button class="sec" data-go="welcome">Back</button></div>
+</div>
+
+<!-- unlock -->
+<div class="card hide" id="v-unlock">
+  <h1>Unlock wallet</h1>
+  <div class="addr" id="u-addr"></div>
+  <label>Password <input type="password" id="upw" autocomplete="current-password"></label>
+  <div class="msg bad" id="m-unlock"></div>
+  <div class="btns"><button id="b-unlock">Unlock</button><button class="danger" id="b-forget">Remove wallet from this browser</button></div>
+</div>
+
+<!-- main -->
+<div class="hide" id="v-main" style="display:grid;gap:16px">
+  <div class="card">
+    <div class="sub">Balance</div>
+    <div class="bal"><span id="bal">—</span> <span class="muted" style="font-size:16px">coins</span></div>
+    <div class="row" style="gap:18px;flex-wrap:wrap;color:var(--muted);font:12.5px var(--mono)"><span>staked <b id="st" style="color:var(--text)">0</b></span><span>delegated <b id="dg" style="color:var(--text)">0</b></span><span>unbonding <b id="ub" style="color:var(--text)">0</b></span></div>
+    <div class="sub" style="margin-top:6px">Your address <button class="sec" id="b-copy" style="padding:2px 8px;font-size:11px;margin-left:6px">copy</button></div>
+    <div class="addr" id="addr"></div>
+    <div class="btns"><button class="sec" id="b-faucet">Get 20,000 test coins</button><button class="sec" id="b-lock">Lock</button><button class="sec" id="b-phrase">Show recovery phrase</button></div>
+    <div class="msg" id="m-top"></div>
+  </div>
+
+  <div class="card">
+    <div class="tabs" id="tabs"><button data-t="send" class="on">Send</button><button data-t="stake">Stake</button><button data-t="deleg">Delegate</button></div>
+
+    <div class="stack" id="t-send">
+      <label>To (64-character address)<input id="s-to" spellcheck="false" placeholder="address"></label>
+      <label>Amount<input id="s-amt" inputmode="numeric" placeholder="coins"></label>
+      <div class="btns"><button id="b-send">Send</button></div>
+    </div>
+
+    <div class="stack hide" id="t-stake">
+      <p>Become a validator by bonding coins (minimum to be active: see explorer). Unstaking locks coins for 20 blocks.</p>
+      <label>Amount<input id="k-amt" inputmode="numeric" placeholder="coins"></label>
+      <div class="btns"><button id="b-stake">Stake</button><button class="sec" id="b-unstake">Unstake</button></div>
+    </div>
+
+    <div class="stack hide" id="t-deleg">
+      <p>Back a validator with your coins and earn a share of its rewards, without running a server. If it misbehaves you share the penalty.</p>
+      <label>Validator<select id="d-val"></select></label>
+      <label>Amount<input id="d-amt" inputmode="numeric" placeholder="coins"></label>
+      <div class="btns"><button id="b-deleg">Delegate</button><button class="sec" id="b-undeleg">Undelegate</button></div>
+    </div>
+    <div class="msg" id="m-act"></div>
+    <div class="sub">Network fee 1 coin per transaction</div>
+  </div>
+
+  <div class="card">
+    <div class="sub">Transaction history</div>
+    <div class="hist" id="hist"><span class="muted">nothing yet</span></div>
+  </div>
+</div>
+
+</div>
+<script src="/wallet.js"></script>
+<script>
+const $=id=>document.getElementById(id), Q=window.QW, FEE=1;
+let seed=null, keys=null, chainId=null, acct=null, timer=null;
+const LS={get:k=>{try{return localStorage.getItem(k)}catch{return null}},set:(k,v)=>{try{localStorage.setItem(k,v)}catch{}},del:k=>{try{localStorage.removeItem(k)}catch{}}};
+const fmt=n=>Number(n).toLocaleString('en-US');
+const show=v=>{for(const x of ['welcome','create','import','unlock','main'])$('v-'+x).classList.toggle('hide',x!==v);};
+const sh=a=>a.slice(0,10)+'…'+a.slice(-6);
+const api=async(p,o)=>{const r=await fetch(p,o);const t=await r.text();let j;try{j=JSON.parse(t)}catch{j={error:t}};if(!r.ok)throw new Error(j.error||('HTTP '+r.status));return j};
+const vault=()=>{try{return JSON.parse(LS.get('qchain.vault'))}catch{return null}};
+const hist=()=>{try{return JSON.parse(LS.get('qchain.hist.'+(keys?keys.address:''))||'[]')}catch{return []}};
+function route(){const v=vault();if(!v)return show('welcome');if(!seed){$('u-addr').textContent=v.address;show('unlock');$('upw').focus();}else show('main');}
+
+document.querySelectorAll('[data-go]').forEach(b=>b.onclick=()=>show(b.dataset.go));
+$('b-new').onclick=()=>{const s=Q.newSeed();window._pending=s;$('words').innerHTML=Q.seedToWords(s).split(' ').map((w,i)=>`<span><b>${i+1}</b>${w}</span>`).join('');$('saved').checked=false;$('pw1').value=$('pw2').value='';$('m-create').textContent='';show('create');};
+$('b-import').onclick=()=>{$('imp').value='';$('ipw1').value='';$('m-import').textContent='';show('import');};
+async function finish(s,pw,mid){if(pw.length<8){$(mid).textContent='password must be at least 8 characters';return;}$(mid).textContent='encrypting…';const v=await Q.sealSeed(s,pw);LS.set('qchain.vault',JSON.stringify(v));seed=s;await enter();}
+$('b-create').onclick=async()=>{if(!$('saved').checked){$('m-create').textContent='please confirm you wrote the words down';return;}if($('pw1').value!==$('pw2').value){$('m-create').textContent='passwords do not match';return;}try{await finish(window._pending,$('pw1').value,'m-create');window._pending=null;}catch(e){$('m-create').textContent=e.message}};
+$('b-doimport').onclick=async()=>{try{const s=Q.wordsToSeed($('imp').value);await finish(s,$('ipw1').value,'m-import');}catch(e){$('m-import').textContent=e.message}};
+$('b-unlock').onclick=async()=>{try{$('m-unlock').textContent='unlocking…';seed=await Q.openSeed(vault(),$('upw').value);$('upw').value='';await enter();}catch(e){seed=null;$('m-unlock').textContent=e.message}};
+$('upw').addEventListener('keydown',e=>{if(e.key==='Enter')$('b-unlock').click()});
+$('b-forget').onclick=()=>{if(confirm('Remove this wallet from this browser? Only do this if you have your 24 words — they are the only way back in.')){LS.del('qchain.vault');seed=null;keys=null;route();}};
+$('b-lock').onclick=()=>{seed=null;keys=null;clearInterval(timer);route();};
+$('b-copy').onclick=()=>{navigator.clipboard&&navigator.clipboard.writeText(keys.address);$('m-top').textContent='address copied';};
+$('b-phrase').onclick=async()=>{const pw=prompt('Enter your password to show the recovery phrase');if(!pw)return;try{const s=await Q.openSeed(vault(),pw);$('m-top').className='msg';$('m-top').textContent=Q.seedToWords(s);}catch(e){$('m-top').textContent=e.message}};
+$('b-faucet').onclick=async()=>{try{const r=await api('/api/faucet',{method:'POST',body:JSON.stringify({address:keys.address})});$('m-top').className='msg ok';$('m-top').textContent='faucet sent '+fmt(r.amount)+' coins';addHist('faucet +'+fmt(r.amount),r.tx);}catch(e){$('m-top').className='msg bad';$('m-top').textContent=e.message}};
+
+document.querySelectorAll('#tabs button').forEach(b=>b.onclick=()=>{document.querySelectorAll('#tabs button').forEach(x=>x.classList.toggle('on',x===b));for(const t of ['send','stake','deleg'])$('t-'+t).classList.toggle('hide',t!==b.dataset.t);$('m-act').textContent='';});
+function addHist(label,id){const h=hist();h.unshift({label,id,t:Date.now()});LS.set('qchain.hist.'+keys.address,JSON.stringify(h.slice(0,20)));renderHist();}
+async function renderHist(){
+  try{const h=await api('/api/account/'+keys.address+'/txs');const me=keys.address;
+    $('hist').innerHTML=h.length?h.map(t=>{const k=t.kind,to=k.to||k.offender;let label,cls='';
+      if(k.type==='transfer'&&t.from!==me&&to===me){label='received '+fmt(k.amount)+' from '+sh(t.from);cls='ok'}
+      else if(k.type==='transfer'&&t.from===me&&to===me){label='sent '+fmt(k.amount)+' to yourself'}
+      else if(k.type==='transfer'&&t.from===me){label='sent '+fmt(k.amount)+' to '+sh(to);cls='warn'}
+      else label=k.type+(k.amount!=null?' '+fmt(k.amount):'')+(to?' → '+sh(to):'');
+      return `<div><span class="${cls}">${label}</span><span class="muted">block #${t.height} · ${t.time?new Date(t.time).toLocaleTimeString():''}</span></div>`}).join(''):'<span class="muted">no transactions yet</span>'}catch{}}
+const whole=s=>{const n=Number(String(s).replace(/[, ]/g,''));if(!Number.isSafeInteger(n)||n<=0)throw new Error('enter a whole number of coins');return n};
+async function send(kind,label){const m=$('m-act');m.className='msg';try{m.textContent='signing…';await refresh();const tx=Q.buildTx(seed,kind,{fee:FEE,nonce:acct.nonce+acct.pending,chainId,includePk:!acct.has_pubkey});const r=await api('/api/tx',{method:'POST',body:JSON.stringify({tx:tx.hex})});m.className='msg ok';m.textContent='submitted — '+label+' · '+tx.id.slice(0,12)+' (final in about a second)';addHist(label,tx.id);setTimeout(refresh,1500);setTimeout(refresh,3500);}catch(e){m.className='msg bad';m.textContent=e.message}}
+$('b-send').onclick=()=>{try{const to=$('s-to').value.trim().toLowerCase(),a=whole($('s-amt').value);send({type:'transfer',to,amount:a},'send '+fmt(a)+' → '+sh(to));}catch(e){$('m-act').className='msg bad';$('m-act').textContent=e.message}};
+$('b-stake').onclick=()=>{try{const a=whole($('k-amt').value);send({type:'stake',amount:a},'stake '+fmt(a));}catch(e){$('m-act').className='msg bad';$('m-act').textContent=e.message}};
+$('b-unstake').onclick=()=>{try{const a=whole($('k-amt').value);send({type:'unstake',amount:a},'unstake '+fmt(a));}catch(e){$('m-act').className='msg bad';$('m-act').textContent=e.message}};
+$('b-deleg').onclick=()=>{try{const a=whole($('d-amt').value),v=$('d-val').value;send({type:'delegate',validator:v,amount:a},'delegate '+fmt(a)+' → '+sh(v));}catch(e){$('m-act').className='msg bad';$('m-act').textContent=e.message}};
+$('b-undeleg').onclick=()=>{try{const a=whole($('d-amt').value),v=$('d-val').value;send({type:'undelegate',validator:v,amount:a},'undelegate '+fmt(a)+' ← '+sh(v));}catch(e){$('m-act').className='msg bad';$('m-act').textContent=e.message}};
+
+async function refresh(){try{acct=await api('/api/account/'+keys.address);$('bal').textContent=fmt(acct.balance);$('st').textContent=fmt(acct.stake);$('dg').textContent=fmt(acct.delegations.reduce((s,d)=>s+d.amount,0));$('ub').textContent=fmt(acct.unbonding.reduce((s,d)=>s+d.amount,0));renderHist();}catch(e){$('m-top').textContent='cannot reach node: '+e.message}}
+async function loadVals(){try{const v=await api('/api/validators');$('d-val').innerHTML=v.validators.filter(x=>x.status==='active').map(x=>`<option value="${x.address}">${sh(x.address)} · ${fmt(x.stake)} staked · ${x.commission_bps/100}% commission${x.pending_commission?' (rising to '+x.pending_commission.bps/100+'% at block '+x.pending_commission.from_height+')':''}</option>`).join('');}catch{}}
+async function enter(){keys=Q.keysFromSeed(seed);$('addr').textContent=keys.address;$('m-top').textContent='';$('m-act').textContent='';chainId=(await api('/api/status')).chain_id;show('main');renderHist();await Promise.all([refresh(),loadVals()]);clearInterval(timer);timer=setInterval(refresh,4000);}
+route();
+</script>
+</body>
+</html>

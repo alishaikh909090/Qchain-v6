@@ -6,7 +6,7 @@ You need: 1-3 small Linux VPS (1 vCPU / 1 GB is plenty, about $5/month each), a 
 
     # on the server
     curl https://sh.rustup.rs -sSf | sh && source ~/.cargo/env
-    tar xzf qchain-v3.tar.gz && cd qchain && cargo build --release
+    tar xzf qchain-v7.tar.gz && cd qchain && cargo build --release
     sudo cp target/release/qchain /usr/local/bin/
 
     # create the network ONCE (on your own machine is safer; keep keys/ private)
@@ -35,6 +35,19 @@ You need: 1-3 small Linux VPS (1 vCPU / 1 GB is plenty, about $5/month each), a 
     # open ports 9100 (p2p) and 8080 (explorer/API) in the firewall
 
 Put Caddy or nginx in front of :8080 for HTTPS (`explorer.yourdomain.com`).
+
+### Safer genesis: nobody but you holds your validator key
+
+Instead of `--validators 4` (one machine generates every key), each operator runs on their OWN machine:
+
+    qchain keygen --dir ~/qchain --name val        # writes keys/val.seed (secret) and keys/val.pub (shareable)
+
+and sends only `val.pub` to the founder, who builds the network from the public keys:
+
+    qchain init --dir /var/lib/qchain --pubkeys a.pub,b.pub,c.pub --wallets faucet
+
+Then everyone gets `genesis.bin` + its hash and runs `qchain node --key val ...` with their own seed.
+Demo of the whole flow on one machine: `./testnet-genesis.sh`.
 
 ## 2. Other genesis validators
 

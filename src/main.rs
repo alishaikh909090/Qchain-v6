@@ -32,6 +32,9 @@ enum Cmd {
         wallets: Vec<String>,
         #[arg(long, default_value_t = 7777)]
         chain_id: u32,
+        /// genesis validators' PUBLIC key files (from `keygen`, comma separated); each operator keeps their own private key
+        #[arg(long, value_delimiter = ',')]
+        pubkeys: Vec<PathBuf>,
     },
     /// Run a validator node
     Node {
@@ -216,7 +219,7 @@ enum Cmd {
 
 fn main() {
     match Cli::parse().cmd {
-        Cmd::Init { dir, validators, wallets, chain_id } => client::init(&dir, validators, &wallets, chain_id),
+        Cmd::Init { dir, validators, wallets, chain_id, pubkeys } => client::init(&dir, validators, &wallets, chain_id, &pubkeys),
         Cmd::Node { dir, key, listen, external, seeds, http, faucet } => node::run(
             &dir,
             node::NodeOpts { key, listen, external, seeds: seeds.into_iter().filter(|p| !p.is_empty()).collect(), http, faucet },
